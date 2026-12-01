@@ -51,6 +51,7 @@ gh pr create --repo "$repo" --base main --head "bottle-$version" \
     --title "Formula: bottle for derp $version" --body "Adds the $tag bottle built by scripts/bottle.sh."
 
 if [[ $had_rust == 0 ]]; then
-    # Homebrew's rust links a cargo that shadows rustup's.
-    brew uninstall rust
+    # Homebrew's rust links a cargo that shadows rustup's. Formulae poured from
+    # bottles still list it as a build dependency, which uninstall would refuse.
+    brew uninstall --ignore-dependencies rust
 fi

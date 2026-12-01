@@ -172,3 +172,19 @@ fn a_signalled_launcher_ends_a_guest_blocked_in_a_real_read() {
         "the guest outlived its launcher"
     );
 }
+
+#[test]
+fn a_symlinked_derp_finds_the_supervisor_next_to_its_target() {
+    let dir = common::scratch_dir("cli_symlink");
+    common::supervisor_dylib();
+    let prog = common::build_c("race", &dir, &[]);
+    let link = dir.join("derp");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(common::derp_bin(), &link).unwrap();
+    let out = Command::new(&link)
+        .args(["run", prog.to_str().unwrap()])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}

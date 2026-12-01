@@ -1137,9 +1137,10 @@ impl Run {
     }
 }
 
-/// Where the supervisor dylib lives: next to the running `derp` binary.
+/// Where the supervisor dylib lives: next to the running `derp` binary,
+/// after symlinks, since a package manager links `derp` into its `bin`.
 pub fn default_dylib() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
     let dir = exe.parent()?;
     let p = dir.join("librewrite_supervisor.dylib");
     p.exists().then_some(p)

@@ -1,9 +1,13 @@
 # The tap lives in this repository:
 #   brew tap mlogan/derp https://github.com/mlogan/derp
-#   brew install --HEAD mlogan/derp/derp
+#   brew install mlogan/derp/derp            # the latest release
+#   brew install --HEAD mlogan/derp/derp     # main
+# scripts/release.sh updates url and sha256.
 class Derp < Formula
   desc "Deterministic execution and replay of arm64 macOS programs"
   homepage "https://github.com/mlogan/derp"
+  url "https://github.com/mlogan/derp/archive/refs/tags/v0.1.0.tar.gz"
+  sha256 "8e141db51950b94b26caea0ca6992ef97dc8441bb306af282b8f3738f1c65940"
   head "https://github.com/mlogan/derp.git", branch: "main"
 
   depends_on "rust" => :build

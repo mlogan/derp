@@ -2,7 +2,8 @@
 #   brew tap mlogan/derp https://github.com/mlogan/derp
 #   brew install mlogan/derp/derp            # the latest release
 #   brew install --HEAD mlogan/derp/derp     # main
-# scripts/release.sh updates url and sha256.
+# scripts/release.sh updates url and sha256, and scripts/bottle.sh adds the
+# bottle, so that installs need no Rust toolchain.
 class Derp < Formula
   desc "Deterministic execution and replay of arm64 macOS programs"
   homepage "https://github.com/mlogan/derp"

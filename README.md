@@ -20,7 +20,11 @@ brew install mlogan/derp/derp            # --HEAD builds main instead
 ```
 
 To release, bump `version` in Cargo.toml on main, then run `scripts/release.sh VERSION`: it tags
-main, publishes a GitHub release, and opens a PR that points the formula at the new tag.
+main, publishes a GitHub release, and opens a PR that points the formula at the new tag. After
+that PR merges, run `scripts/bottle.sh` on an Apple silicon Mac: it builds a bottle, attaches it
+to the release, and opens a PR that adds it to the formula. Without a bottle, Homebrew builds
+derp from source and installs its own `rust`, whose `cargo` can shadow rustup's on `PATH`.
+Homebrew uses a bottle on the macOS version it was built on and on later ones.
 
 ![a racy counter run natively and twice under derp with the same seed](docs/demo/demo.gif)
 

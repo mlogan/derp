@@ -12,6 +12,14 @@ target/release/derp run --seed 42 ./my-program arg1 arg2
 target/release/derp run --seed 42 --mem-hook-rate 1 ./my-program arg1 arg2
 ```
 
+Or install it with Homebrew, from the formula in this repository (builds main):
+
+```sh
+brew tap mlogan/derp https://github.com/mlogan/derp
+brew install --HEAD mlogan/derp/derp
+brew upgrade --fetch-HEAD mlogan/derp/derp   # later, for a newer main
+```
+
 ![a racy counter run natively and twice under derp with the same seed](docs/demo/demo.gif)
 
 The main advantage of Derp over other similar tools is that you can use it locally on your Mac, and benefit from fast iteration speed.

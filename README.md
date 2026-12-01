@@ -12,13 +12,15 @@ target/release/derp run --seed 42 ./my-program arg1 arg2
 target/release/derp run --seed 42 --mem-hook-rate 1 ./my-program arg1 arg2
 ```
 
-Or install it with Homebrew, from the formula in this repository (builds main):
+Or install a release with Homebrew, from the formula in this repository:
 
 ```sh
 brew tap mlogan/derp https://github.com/mlogan/derp
-brew install --HEAD mlogan/derp/derp
-brew upgrade --fetch-HEAD mlogan/derp/derp   # later, for a newer main
+brew install mlogan/derp/derp            # --HEAD builds main instead
 ```
+
+To release, bump `version` in Cargo.toml on main, then run `scripts/release.sh VERSION`: it tags
+main, publishes a GitHub release, and opens a PR that points the formula at the new tag.
 
 ![a racy counter run natively and twice under derp with the same seed](docs/demo/demo.gif)
 

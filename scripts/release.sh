@@ -29,7 +29,9 @@ brew install mlogan/derp/derp
 url=https://github.com/$repo/archive/refs/tags/$tag.tar.gz
 sha=$(curl -sfL "$url" | shasum -a 256 | cut -d' ' -f1)
 git switch -q -c "formula-$version"
-sed -i '' -e "s|^  url \".*\"$|  url \"$url\"|" -e "s|^  sha256 \".*\"$|  sha256 \"$sha\"|" Formula/derp.rb
+# The bottle block is for the previous release; scripts/bottle.sh adds the new one.
+sed -i '' -e '/^  bottle do$/,/^  end$/d' Formula/derp.rb
+sed -i '' -e "s|^  url \".*\"$|  url \"$url\"|" -e "s|^  sha256 \".*\"$|  sha256 \"$sha\"|" -e '/^$/N;/^\n$/D' Formula/derp.rb
 git commit -q -am "Formula: derp $version"
 git push -q -u origin "formula-$version"
 gh pr create --repo "$repo" --base main --head "formula-$version" \

@@ -7,8 +7,8 @@
 class Derp < Formula
   desc "Deterministic execution and replay of arm64 macOS programs"
   homepage "https://github.com/mlogan/derp"
-  url "https://github.com/mlogan/derp/archive/refs/tags/v0.1.0.tar.gz"
-  sha256 "8e141db51950b94b26caea0ca6992ef97dc8441bb306af282b8f3738f1c65940"
+  url "https://github.com/mlogan/derp/archive/refs/tags/v0.1.1.tar.gz"
+  sha256 "6b087c6ce58484c763c6f13658ca18cbb9dfa493c7961f83b88b59ecdba4e3dc"
   head "https://github.com/mlogan/derp.git", branch: "main"
 
   bottle do

@@ -490,6 +490,11 @@ pub struct State {
     unsignalled: u32,
     pub unsettled: u32,
     pub threads: [ThreadRec; MAX_THREADS],
+    /// Ids of the threads that had not exited at the last `rebuild_live`,
+    /// ascending. Scans go over these: a long run leaves thousands of
+    /// exited threads behind.
+    live_ids: [u32; MAX_THREADS],
+    nlive: u32,
     pub procs: [ProcRec; MAX_PROCS],
     pub net: netstate::Net,
 }
@@ -746,11 +751,16 @@ impl Shared {
         if owner == 0 || owner_pid(owner) == owner_pid(me) {
             return false;
         }
-        let gone = !process_lives(owner_pid(owner));
-        gone && self
-            .lock
-            .compare_exchange(owner, me, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
+        let taken = !process_lives(owner_pid(owner))
+            && self
+                .lock
+                .compare_exchange(owner, me, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok();
+        if taken {
+            // The owner may have died while it rebuilt the list
+            unsafe { &mut *self.state.get() }.rebuild_live();
+        }
+        taken
     }
 
     pub fn counter(&self) -> *mut i64 {
@@ -803,8 +813,11 @@ impl Shared {
             std::hint::spin_loop();
         }
         while atomic.load(Ordering::Acquire) == seen {
-            unsafe { __ulock_wait2(PARK_OP, word, u64::from(seen), PARK_CHECK_NS, 0) };
-            self.exit_if_orphaned();
+            let rc = unsafe { __ulock_wait2(PARK_OP, word, u64::from(seen), PARK_CHECK_NS, 0) };
+            // The check is a system call, too slow to make on every wake
+            if rc == -libc::ETIMEDOUT {
+                self.exit_if_orphaned();
+            }
         }
     }
 }
@@ -856,13 +869,13 @@ impl State {
     /// close, the parent's `waitpid` wakes, the restart is registered. The
     /// caller sends the signals (`take_kills`) and then `settle_deaths`.
     pub fn crash(&mut self, victim: u32) {
-        for t in self.live() {
+        self.for_each_live(|_, t| {
             if t.pid == victim {
                 t.state = T_EXITED;
                 t.cond_key = 0;
                 t.deadline = 0;
             }
-        }
+        });
         let now = self.clock_ns;
         let p = &mut self.procs[victim as usize];
         p.killed = true;
@@ -1083,12 +1096,36 @@ impl State {
         t.state = T_RUNNABLE;
         t.pid = pid;
         t.priority = priority;
+        self.rebuild_live();
         id
     }
 
-    fn live(&mut self) -> &mut [ThreadRec] {
-        let n = self.nthreads as usize;
-        &mut self.threads[..n]
+    /// Lists the threads that have not exited. Needed whenever one could be
+    /// missing from the list, which is when a thread is made or comes back.
+    pub fn rebuild_live(&mut self) {
+        let mut n = 0;
+        for id in 0..self.nthreads as usize {
+            if self.threads[id].state != T_EXITED {
+                self.live_ids[n] = id as u32;
+                n += 1;
+            }
+        }
+        self.nlive = n as u32;
+    }
+
+    /// Every thread that may still run, by ascending id, and perhaps some
+    /// that have exited since the list was made
+    fn live(&self) -> impl Iterator<Item = (usize, &ThreadRec)> {
+        self.live_ids[..self.nlive as usize]
+            .iter()
+            .map(|&id| (id as usize, &self.threads[id as usize]))
+    }
+
+    fn for_each_live(&mut self, mut f: impl FnMut(usize, &mut ThreadRec)) {
+        for i in 0..self.nlive as usize {
+            let id = self.live_ids[i] as usize;
+            f(id, &mut self.threads[id]);
+        }
     }
 
     pub fn threads_of(&self, pid: u32) -> usize {
@@ -1110,12 +1147,12 @@ impl State {
     /// many there were.
     pub fn wake_all(&mut self, pid: u32, key: u64) -> usize {
         let mut woken = 0;
-        for t in self.live() {
+        self.for_each_live(|_, t| {
             if t.state == T_BLOCKED && t.pid == pid && t.key == key {
                 t.state = T_RUNNABLE;
                 woken += 1;
             }
-        }
+        });
         woken
     }
 
@@ -1123,11 +1160,11 @@ impl State {
     /// state only changes when a guest acts, so doing this after each such
     /// act is exact.
     pub fn wake_io(&mut self) {
-        for t in self.live() {
+        self.for_each_live(|_, t| {
             if t.state == T_BLOCKED && t.key == IO_KEY {
                 t.state = T_RUNNABLE;
             }
-        }
+        });
     }
 
     /// Another guest sent `sig` to `pid`: pending until a thread of it
@@ -1139,11 +1176,11 @@ impl State {
         let p = &mut self.procs[pid as usize];
         p.sig_pending |= 1 << sig;
         p.sig_counts[sig as usize] += 1;
-        for t in self.live() {
+        self.for_each_live(|_, t| {
             if t.pid == pid && t.state == T_BLOCKED && t.key != RESTART_KEY {
                 t.state = T_RUNNABLE;
             }
-        }
+        });
     }
 
     pub fn wake_thread(&mut self, id: usize) {
@@ -1166,8 +1203,6 @@ impl State {
         loop {
             let first = self
                 .live()
-                .iter()
-                .enumerate()
                 .filter(|(_, t)| t.pid == pid && t.cond_key == cond && t.state != T_EXITED)
                 .min_by_key(|(_, t)| t.cond_seq)
                 .map(|(i, _)| i);
@@ -1225,12 +1260,12 @@ impl State {
             };
             p.sig_pending |= 1 << libc::SIGALRM;
             p.sig_counts[libc::SIGALRM as usize] += 1;
-            if let Some(t) = self
+            let blocked = self
                 .live()
-                .iter_mut()
-                .find(|t| t.pid == pid as u32 && t.state == T_BLOCKED)
-            {
-                t.state = T_RUNNABLE;
+                .find(|(_, t)| t.pid == pid as u32 && t.state == T_BLOCKED)
+                .map(|(id, _)| id);
+            if let Some(id) = blocked {
+                self.threads[id].state = T_RUNNABLE;
             }
         }
     }
@@ -1245,20 +1280,19 @@ impl State {
 
     fn expire_deadlines(&mut self) {
         let now = self.clock_ns;
-        for t in self.live() {
+        self.for_each_live(|_, t| {
             if t.state == T_BLOCKED && t.deadline != 0 && t.deadline <= now {
                 t.deadline = 0;
                 t.timed_out = true;
                 t.state = T_RUNNABLE;
             }
-        }
+        });
     }
 
-    fn earliest_deadline(&mut self) -> Option<u64> {
+    fn earliest_deadline(&self) -> Option<u64> {
         self.live()
-            .iter()
-            .filter(|t| t.state == T_BLOCKED && t.deadline != 0)
-            .map(|t| t.deadline)
+            .filter(|(_, t)| t.state == T_BLOCKED && t.deadline != 0)
+            .map(|(_, t)| t.deadline)
             .min()
     }
 
@@ -1281,7 +1315,7 @@ impl State {
         self.inject_due_shutdowns();
         self.expire_deadlines();
         self.fire_alarms();
-        let mut runnable = self.live().iter().filter(|t| t.state == T_RUNNABLE).count();
+        let mut runnable = self.live().filter(|(_, t)| t.state == T_RUNNABLE).count();
         while runnable == 0 {
             // Nobody left: the run is over where it is, not at its stop time
             if !self.any_alive() {
@@ -1308,14 +1342,13 @@ impl State {
             self.inject_due_shutdowns();
             self.expire_deadlines();
             self.fire_alarms();
-            runnable = self.live().iter().filter(|t| t.state == T_RUNNABLE).count();
+            runnable = self.live().filter(|(_, t)| t.state == T_RUNNABLE).count();
         }
         // A pause holds a thread back only while another can run
         let now = self.clock_ns;
         let unpaused = self
             .live()
-            .iter()
-            .filter(|t| t.state == T_RUNNABLE && t.paused_until <= now)
+            .filter(|(_, t)| t.state == T_RUNNABLE && t.paused_until <= now)
             .count();
         self.pct_change_points();
         if unpaused == 0 {
@@ -1380,18 +1413,15 @@ impl State {
         let starve = self.pct_starve_ns;
         let eligible =
             |t: &ThreadRec| t.state == T_RUNNABLE && (!honour_pauses || t.paused_until <= now);
-        let live = &self.threads[..self.nthreads as usize];
         // The longest passed over, if past the bound; else the highest
         // priority. Ties go to the lowest id.
-        let starved = live
-            .iter()
-            .enumerate()
+        let starved = self
+            .live()
             .filter(|(_, t)| eligible(t) && t.waiting_since != 0 && now - t.waiting_since >= starve)
             .min_by_key(|(i, t)| (t.waiting_since, *i))
             .map(|(i, _)| i);
         let chosen = starved.unwrap_or_else(|| {
-            live.iter()
-                .enumerate()
+            self.live()
                 .filter(|(_, t)| eligible(t))
                 .max_by_key(|(i, t)| (t.priority, std::cmp::Reverse(*i)))
                 .map(|(i, _)| i)
@@ -1400,13 +1430,13 @@ impl State {
         if starved.is_some() {
             self.pct_starved += 1;
         }
-        for (i, t) in self.live().iter_mut().enumerate() {
+        self.for_each_live(|i, t| {
             if i == chosen {
                 t.waiting_since = 0;
             } else if t.state == T_RUNNABLE && t.waiting_since == 0 {
                 t.waiting_since = now.max(1);
             }
-        }
+        });
         chosen
     }
 
@@ -1427,8 +1457,6 @@ impl State {
         let now = self.clock_ns;
         let n = self.rng.below(count as u64) as usize;
         self.live()
-            .iter()
-            .enumerate()
             .filter(|(_, t)| t.state == T_RUNNABLE && (!honour_pauses || t.paused_until <= now))
             .nth(n)
             .map(|(i, _)| i)
@@ -1510,13 +1538,13 @@ impl State {
         let current = self.current as usize;
         let held = (current < self.nthreads as usize && self.threads[current].pid == pid)
             .then_some(current);
-        for t in self.live() {
+        self.for_each_live(|_, t| {
             if t.pid == pid && t.state != T_EXITED {
                 t.state = T_EXITED;
                 t.cond_key = 0;
                 t.deadline = 0;
             }
-        }
+        });
         held.map(|id| self.hand_off(Some((id, T_EXITED, 0)), SITE_PROCESS_DIED))
     }
 
@@ -1549,9 +1577,7 @@ impl State {
 
     /// True while some thread that has not exited belongs to a live process.
     pub fn any_alive(&self) -> bool {
-        self.threads[..self.nthreads as usize]
-            .iter()
-            .any(|t| t.state != T_EXITED)
+        self.live().any(|(_, t)| t.state != T_EXITED)
     }
 }
 
@@ -1670,6 +1696,20 @@ mod tests {
             s.add_thread(p);
         }
         s
+    }
+
+    #[test]
+    fn exited_threads_leave_the_live_list_and_can_come_back() {
+        let s = state_with_threads(1, 4);
+        let ids = |s: &State| s.live().map(|(id, _)| id).collect::<Vec<_>>();
+        s.threads[1].state = T_EXITED;
+        s.threads[2].state = T_EXITED;
+        s.add_thread(0);
+        assert_eq!(ids(s), [0, 3, 4]);
+        // A failed `execve` puts back the threads it retired
+        s.threads[2].state = T_BLOCKED;
+        s.rebuild_live();
+        assert_eq!(ids(s), [0, 2, 3, 4]);
     }
 
     /// Picks, with the clock moving 10µs before each as a hand-off moves it

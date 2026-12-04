@@ -1,6 +1,6 @@
 [package]
 name = "rewrite-supervisor"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Supervisor dylib injected into rewritten guests: baton scheduler and libSystem interposers"
 

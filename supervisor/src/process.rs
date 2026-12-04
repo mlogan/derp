@@ -370,6 +370,7 @@ fn restore_threads(retired: &[(usize, u32)]) {
         for &(i, state) in retired {
             s.threads[i].state = state;
         }
+        s.rebuild_live();
     });
 }
 

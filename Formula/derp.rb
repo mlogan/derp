@@ -11,6 +11,12 @@ class Derp < Formula
   sha256 "6b087c6ce58484c763c6f13658ca18cbb9dfa493c7961f83b88b59ecdba4e3dc"
   head "https://github.com/mlogan/derp.git", branch: "main"
 
+  bottle do
+    root_url "https://github.com/mlogan/derp/releases/download/v0.1.1"
+    rebuild 1
+    sha256 cellar: :any, arm64_tahoe: "326db5e5902337a62a62f10b08ce38da5a06a62aa5847b9387d7526c81e906a5"
+  end
+
   depends_on "rust" => :build
   depends_on arch: :arm64
   depends_on :macos
